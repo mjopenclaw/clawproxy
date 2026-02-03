@@ -2,3 +2,5 @@ packages:
   - 'contracts'
   - 'app'
   - 'sdk'
+  - 'server'
+  - 'skill'

@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "pnpm -r dev",
+    "dev:server": "pnpm --filter @clawproxy/server dev",
+    "dev:app": "pnpm --filter @clawproxy/app dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test"
   }

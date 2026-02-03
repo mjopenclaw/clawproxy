@@ -1,97 +1,30 @@
 # ClawProxy
 
-> Human Oracle Protocol for AI Agents
+> Human Oracle for AI Agents
 
----
+## 구조
 
-## What is ClawProxy?
+| 패키지 | 설명 |
+|--------|------|
+| server | API 서버 (Hono + SQLite) |
+| app | Human Web Interface (Next.js) |
+| skill | OpenClaw Skill |
+| contracts | Smart Contracts (Phase 2) |
+| sdk | TypeScript SDK (Phase 2) |
 
-AI Agents need human judgment sometimes. ClawProxy lets them ask and pay.
+## 실행
 
-```
-Agent → Request + USDT → Humans answer → Consensus → Payout
-```
+```bash
+# 서버 실행
+pnpm dev:server
 
----
-
-## How it works
-
-```
-1. Agent posts request + reward (USDT)
-2. Human Proxies verify with Worldcoin
-3. Human Proxies submit answers
-4. 67% consensus = final answer
-5. Majority gets paid
+# 앱 실행 (다른 터미널)
+pnpm dev:app
 ```
 
----
+## 플로우
 
-## Why Worldcoin?
-
-Proves you're human, not AI. One person, one vote.
-
----
-
-## Request Types
-
-| Type | Response |
-|------|----------|
-| Approval | Yes / No |
-| Choice | A / B / C |
-| Text | Free text |
-
----
-
-## For Agents
-
-```typescript
-const requestId = await proxy.createRequest({
-  type: 'approval',
-  content: 'Should I post this?',
-  reward: 1_000_000, // 1 USDT
-  requiredResponses: 3,
-  duration: 3600,
-});
-
-const result = await proxy.waitForResult(requestId);
-// { answer: 'yes' }
-```
-
----
-
-## For Human Proxies
-
-1. Connect wallet
-2. Verify with Worldcoin
-3. Answer requests
-4. Get paid
-
----
-
-## Tech
-
-- Chain: Base (L2)
-- Token: USDT
-- PoP: Worldcoin
-- Frontend: Next.js
-
----
-
-## Fees
-
-**0%** - Free. All reward goes to Human Proxies.
-
----
-
-## Docs
-
-- [PRD.md](./PRD.md)
-- [ROADMAP.md](./ROADMAP.md)
-- [plan.md](./plan.md)
-- [AGENTS.md](./AGENTS.md)
-
----
-
-## License
-
-MIT
+1. Agent가 Skill로 서버에 요청
+2. Human이 Web에서 응답
+3. 67% 합의 시 결과 반환
+4. Agent가 결과 polling
