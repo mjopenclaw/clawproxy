@@ -3,31 +3,64 @@ import {
   type PublicClient,
   type WalletClient,
   type Chain,
-  formatUnits,
-  parseUnits,
+  type Hex,
+  formatEther,
+  parseEther,
+  encodeFunctionData,
 } from 'viem';
 
-import {
-  type ClawProxyConfig,
-  type TokenInfo,
-  type ProxyInfo,
-  type TransferParams,
-  type ApproveParams,
-  type TransferFromParams,
-  type TransactionResult,
-  CLAW_PROXY_ABI,
+import { CLAWPROXY_ABI } from './abi.js';
+import type {
+  ClawProxyConfig,
+  SessionKey,
+  CreateSessionKeyParams,
+  WorldIdProof,
+  ExecuteParams,
+  ExecuteBatchParams,
+  TransactionResult,
+  ProxyInfo,
+  WorldIdConfig,
+  GlobalLimits,
 } from './types.js';
 
 /**
- * ClawProxy SDK - Main class for interacting with ClawProxy contracts
+ * ClawProxy SDK - AI Agent Wallet with World ID Verification
+ *
+ * @example
+ * ```ts
+ * import { ClawProxy } from '@clawproxy/sdk';
+ * import { createPublicClient, createWalletClient, http } from 'viem';
+ * import { worldchain } from 'viem/chains';
+ *
+ * const publicClient = createPublicClient({ chain: worldchain, transport: http() });
+ * const walletClient = createWalletClient({ chain: worldchain, transport: http() });
+ *
+ * const proxy = new ClawProxy({
+ *   address: '0x...',
+ *   publicClient,
+ *   walletClient,
+ * });
+ *
+ * // Create session key for AI agent
+ * await proxy.createSessionKey({
+ *   key: agentAddress,
+ *   duration: 86400n, // 1 day
+ *   dailyLimit: parseEther('0.1'),
+ * });
+ *
+ * // Execute transaction
+ * await proxy.execute({
+ *   to: targetAddress,
+ *   value: parseEther('0.01'),
+ *   data: '0x',
+ * });
+ * ```
  */
 export class ClawProxy {
   public readonly address: Address;
   public readonly publicClient: PublicClient;
   public readonly walletClient?: WalletClient;
   public readonly chain?: Chain;
-
-  private _decimals?: number;
 
   constructor(config: ClawProxyConfig) {
     this.address = config.address;
@@ -37,170 +70,289 @@ export class ClawProxy {
   }
 
   // ============================================================================
-  // Read Functions - Token Info
-  // ============================================================================
-
-  /**
-   * Get token name
-   */
-  async name(): Promise<string> {
-    return this.publicClient.readContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'name',
-    }) as Promise<string>;
-  }
-
-  /**
-   * Get token symbol
-   */
-  async symbol(): Promise<string> {
-    return this.publicClient.readContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'symbol',
-    }) as Promise<string>;
-  }
-
-  /**
-   * Get token decimals
-   */
-  async decimals(): Promise<number> {
-    if (this._decimals === undefined) {
-      this._decimals = await this.publicClient.readContract({
-        address: this.address,
-        abi: CLAW_PROXY_ABI,
-        functionName: 'decimals',
-      }) as number;
-    }
-    return this._decimals;
-  }
-
-  /**
-   * Get total supply
-   */
-  async totalSupply(): Promise<bigint> {
-    return this.publicClient.readContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'totalSupply',
-    }) as Promise<bigint>;
-  }
-
-  /**
-   * Get all token info at once
-   */
-  async getTokenInfo(): Promise<TokenInfo> {
-    const [name, symbol, decimals, totalSupply] = await Promise.all([
-      this.name(),
-      this.symbol(),
-      this.decimals(),
-      this.totalSupply(),
-    ]);
-
-    return { name, symbol, decimals, totalSupply };
-  }
-
-  // ============================================================================
-  // Read Functions - Balances & Allowances
-  // ============================================================================
-
-  /**
-   * Get balance of an account
-   */
-  async balanceOf(account: Address): Promise<bigint> {
-    return this.publicClient.readContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'balanceOf',
-      args: [account],
-    }) as Promise<bigint>;
-  }
-
-  /**
-   * Get formatted balance (with decimals applied)
-   */
-  async formattedBalanceOf(account: Address): Promise<string> {
-    const [balance, decimals] = await Promise.all([
-      this.balanceOf(account),
-      this.decimals(),
-    ]);
-    return formatUnits(balance, decimals);
-  }
-
-  /**
-   * Get allowance
-   */
-  async allowance(owner: Address, spender: Address): Promise<bigint> {
-    return this.publicClient.readContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'allowance',
-      args: [owner, spender],
-    }) as Promise<bigint>;
-  }
-
-  // ============================================================================
   // Read Functions - Proxy Info
   // ============================================================================
 
   /**
-   * Get implementation address (for upgradeable proxies)
-   */
-  async implementation(): Promise<Address> {
-    try {
-      return await this.publicClient.readContract({
-        address: this.address,
-        abi: CLAW_PROXY_ABI,
-        functionName: 'implementation',
-      }) as Address;
-    } catch {
-      // If no implementation function, return zero address
-      return '0x0000000000000000000000000000000000000000';
-    }
-  }
-
-  /**
-   * Get admin address
-   */
-  async admin(): Promise<Address> {
-    try {
-      return await this.publicClient.readContract({
-        address: this.address,
-        abi: CLAW_PROXY_ABI,
-        functionName: 'admin',
-      }) as Address;
-    } catch {
-      return '0x0000000000000000000000000000000000000000';
-    }
-  }
-
-  /**
-   * Get owner address
+   * Get contract owner
    */
   async owner(): Promise<Address> {
     return this.publicClient.readContract({
       address: this.address,
-      abi: CLAW_PROXY_ABI,
+      abi: CLAWPROXY_ABI,
       functionName: 'owner',
     }) as Promise<Address>;
   }
 
   /**
-   * Get all proxy info at once
+   * Get transaction nonce
+   */
+  async nonce(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'nonce',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Check if contract is paused
+   */
+  async paused(): Promise<boolean> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'paused',
+    }) as Promise<boolean>;
+  }
+
+  /**
+   * Get contract balance
+   */
+  async getBalance(): Promise<bigint> {
+    return this.publicClient.getBalance({ address: this.address });
+  }
+
+  /**
+   * Get formatted balance in ETH
+   */
+  async getFormattedBalance(): Promise<string> {
+    const balance = await this.getBalance();
+    return formatEther(balance);
+  }
+
+  /**
+   * Get proxy info summary
    */
   async getProxyInfo(): Promise<ProxyInfo> {
-    const [implementation, admin, owner] = await Promise.all([
-      this.implementation(),
-      this.admin(),
+    const [owner, isWorldIdVerified, nonce, paused] = await Promise.all([
       this.owner(),
+      this.isWorldIdVerified(),
+      this.nonce(),
+      this.paused(),
     ]);
-
-    return { implementation, admin, owner };
+    return { owner, isWorldIdVerified, nonce, paused };
   }
 
   // ============================================================================
-  // Write Functions - Token Operations
+  // Read Functions - World ID
+  // ============================================================================
+
+  /**
+   * Get World ID contract address
+   */
+  async worldId(): Promise<Address> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'worldId',
+    }) as Promise<Address>;
+  }
+
+  /**
+   * Get World ID group ID
+   */
+  async groupId(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'groupId',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get external nullifier
+   */
+  async externalNullifier(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'externalNullifier',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Check if World ID is verified
+   */
+  async isWorldIdVerified(): Promise<boolean> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'isWorldIdVerified',
+    }) as Promise<boolean>;
+  }
+
+  /**
+   * Get stored nullifier hash
+   */
+  async nullifierHash(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'nullifierHash',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get World ID configuration summary
+   */
+  async getWorldIdConfig(): Promise<WorldIdConfig> {
+    const [worldId, groupId, externalNullifier, isVerified, nullifierHash] =
+      await Promise.all([
+        this.worldId(),
+        this.groupId(),
+        this.externalNullifier(),
+        this.isWorldIdVerified(),
+        this.nullifierHash(),
+      ]);
+    return { worldId, groupId, externalNullifier, isVerified, nullifierHash };
+  }
+
+  // ============================================================================
+  // Read Functions - Session Keys
+  // ============================================================================
+
+  /**
+   * Get all session key addresses
+   */
+  async getSessionKeys(): Promise<Address[]> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'getSessionKeys',
+    }) as Promise<Address[]>;
+  }
+
+  /**
+   * Get session key details
+   */
+  async getSessionKeyDetails(key: Address): Promise<SessionKey> {
+    const result = await this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'getSessionKeyDetails',
+      args: [key],
+    });
+
+    const data = result as {
+      key: Address;
+      expiresAt: bigint;
+      dailyLimit: bigint;
+      spentToday: bigint;
+      lastResetTime: bigint;
+      active: boolean;
+    };
+
+    return {
+      key: data.key,
+      expiresAt: data.expiresAt,
+      dailyLimit: data.dailyLimit,
+      spentToday: data.spentToday,
+      lastResetTime: data.lastResetTime,
+      active: data.active,
+    };
+  }
+
+  /**
+   * Check if session key is valid
+   */
+  async isValidSessionKey(key: Address): Promise<boolean> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'isValidSessionKey',
+      args: [key],
+    }) as Promise<boolean>;
+  }
+
+  /**
+   * Get remaining daily allowance for session key
+   */
+  async getRemainingAllowance(key: Address): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'getRemainingAllowance',
+      args: [key],
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get all active session keys with details
+   */
+  async getActiveSessionKeys(): Promise<SessionKey[]> {
+    const keys = await this.getSessionKeys();
+    const details = await Promise.all(
+      keys.map((key) => this.getSessionKeyDetails(key))
+    );
+    return details.filter(
+      (sk) => sk.active && sk.expiresAt > BigInt(Math.floor(Date.now() / 1000))
+    );
+  }
+
+  // ============================================================================
+  // Read Functions - Global Limits
+  // ============================================================================
+
+  /**
+   * Get global daily limit
+   */
+  async globalDailyLimit(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'globalDailyLimit',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get global amount spent today
+   */
+  async globalSpentToday(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'globalSpentToday',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get global last reset time
+   */
+  async globalLastResetTime(): Promise<bigint> {
+    return this.publicClient.readContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'globalLastResetTime',
+    }) as Promise<bigint>;
+  }
+
+  /**
+   * Get global limits summary
+   */
+  async getGlobalLimits(): Promise<GlobalLimits> {
+    const [dailyLimit, spentToday, lastResetTime] = await Promise.all([
+      this.globalDailyLimit(),
+      this.globalSpentToday(),
+      this.globalLastResetTime(),
+    ]);
+    return { dailyLimit, spentToday, lastResetTime };
+  }
+
+  /**
+   * Get remaining global allowance
+   */
+  async getGlobalRemainingAllowance(): Promise<bigint> {
+    const [dailyLimit, spentToday] = await Promise.all([
+      this.globalDailyLimit(),
+      this.globalSpentToday(),
+    ]);
+    if (spentToday >= dailyLimit) return 0n;
+    return dailyLimit - spentToday;
+  }
+
+  // ============================================================================
+  // Write Functions - World ID
   // ============================================================================
 
   private ensureWalletClient(): WalletClient {
@@ -211,74 +363,17 @@ export class ClawProxy {
   }
 
   /**
-   * Transfer tokens
+   * Verify ownership with World ID proof
    */
-  async transfer(params: TransferParams): Promise<TransactionResult> {
+  async verifyWithWorldId(proof: WorldIdProof): Promise<TransactionResult> {
     const walletClient = this.ensureWalletClient();
     const [account] = await walletClient.getAddresses();
 
     const hash = await walletClient.writeContract({
       address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'transfer',
-      args: [params.to, params.amount],
-      account,
-      chain: this.chain,
-    });
-
-    return {
-      hash,
-      wait: async () => {
-        await this.publicClient.waitForTransactionReceipt({ hash });
-      },
-    };
-  }
-
-  /**
-   * Transfer tokens with human-readable amount
-   */
-  async transferFormatted(to: Address, amount: string): Promise<TransactionResult> {
-    const decimals = await this.decimals();
-    const parsedAmount = parseUnits(amount, decimals);
-    return this.transfer({ to, amount: parsedAmount });
-  }
-
-  /**
-   * Approve spender
-   */
-  async approve(params: ApproveParams): Promise<TransactionResult> {
-    const walletClient = this.ensureWalletClient();
-    const [account] = await walletClient.getAddresses();
-
-    const hash = await walletClient.writeContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'approve',
-      args: [params.spender, params.amount],
-      account,
-      chain: this.chain,
-    });
-
-    return {
-      hash,
-      wait: async () => {
-        await this.publicClient.waitForTransactionReceipt({ hash });
-      },
-    };
-  }
-
-  /**
-   * Transfer from another account (requires allowance)
-   */
-  async transferFrom(params: TransferFromParams): Promise<TransactionResult> {
-    const walletClient = this.ensureWalletClient();
-    const [account] = await walletClient.getAddresses();
-
-    const hash = await walletClient.writeContract({
-      address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'transferFrom',
-      args: [params.from, params.to, params.amount],
+      abi: CLAWPROXY_ABI,
+      functionName: 'verifyWithWorldId',
+      args: [proof.root, proof.nullifierHash, proof.proof],
       account,
       chain: this.chain,
     });
@@ -292,21 +387,217 @@ export class ClawProxy {
   }
 
   // ============================================================================
-  // Write Functions - Proxy Operations
+  // Write Functions - Session Keys
   // ============================================================================
 
   /**
-   * Upgrade implementation (admin only)
+   * Create a new session key for AI agent
    */
-  async upgradeTo(newImplementation: Address): Promise<TransactionResult> {
+  async createSessionKey(
+    params: CreateSessionKeyParams
+  ): Promise<TransactionResult> {
     const walletClient = this.ensureWalletClient();
     const [account] = await walletClient.getAddresses();
 
     const hash = await walletClient.writeContract({
       address: this.address,
-      abi: CLAW_PROXY_ABI,
-      functionName: 'upgradeTo',
-      args: [newImplementation],
+      abi: CLAWPROXY_ABI,
+      functionName: 'createSessionKey',
+      args: [params.key, params.duration, params.dailyLimit],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Revoke a session key
+   */
+  async revokeSessionKey(key: Address): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'revokeSessionKey',
+      args: [key],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  // ============================================================================
+  // Write Functions - Transaction Execution
+  // ============================================================================
+
+  /**
+   * Execute a single transaction
+   */
+  async execute(params: ExecuteParams): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'execute',
+      args: [params.to, params.value, params.data],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Execute a simple ETH transfer
+   */
+  async transfer(to: Address, amount: bigint): Promise<TransactionResult> {
+    return this.execute({
+      to,
+      value: amount,
+      data: '0x' as Hex,
+    });
+  }
+
+  /**
+   * Execute a simple ETH transfer with human-readable amount
+   */
+  async transferEth(to: Address, ethAmount: string): Promise<TransactionResult> {
+    return this.transfer(to, parseEther(ethAmount));
+  }
+
+  /**
+   * Execute batch transactions
+   */
+  async executeBatch(params: ExecuteBatchParams): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'executeBatch',
+      args: [params.targets, params.values, params.datas],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  // ============================================================================
+  // Write Functions - Admin
+  // ============================================================================
+
+  /**
+   * Set global daily limit (owner only)
+   */
+  async setGlobalDailyLimit(newLimit: bigint): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'setGlobalDailyLimit',
+      args: [newLimit],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Withdraw funds (owner only)
+   */
+  async withdraw(to: Address, amount: bigint): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'withdraw',
+      args: [to, amount],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Pause contract (owner only)
+   */
+  async pause(): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'pause',
+      args: [],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Unpause contract (owner only)
+   */
+  async unpause(): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'unpause',
+      args: [],
       account,
       chain: this.chain,
     });
@@ -328,9 +619,33 @@ export class ClawProxy {
 
     const hash = await walletClient.writeContract({
       address: this.address,
-      abi: CLAW_PROXY_ABI,
+      abi: CLAWPROXY_ABI,
       functionName: 'transferOwnership',
       args: [newOwner],
+      account,
+      chain: this.chain,
+    });
+
+    return {
+      hash,
+      wait: async () => {
+        await this.publicClient.waitForTransactionReceipt({ hash });
+      },
+    };
+  }
+
+  /**
+   * Renounce ownership (owner only - irreversible!)
+   */
+  async renounceOwnership(): Promise<TransactionResult> {
+    const walletClient = this.ensureWalletClient();
+    const [account] = await walletClient.getAddresses();
+
+    const hash = await walletClient.writeContract({
+      address: this.address,
+      abi: CLAWPROXY_ABI,
+      functionName: 'renounceOwnership',
+      args: [],
       account,
       chain: this.chain,
     });
@@ -348,18 +663,13 @@ export class ClawProxy {
   // ============================================================================
 
   /**
-   * Parse amount with token decimals
+   * Encode function call data for execute
    */
-  async parseAmount(amount: string): Promise<bigint> {
-    const decimals = await this.decimals();
-    return parseUnits(amount, decimals);
-  }
-
-  /**
-   * Format amount with token decimals
-   */
-  async formatAmount(amount: bigint): Promise<string> {
-    const decimals = await this.decimals();
-    return formatUnits(amount, decimals);
+  encodeCall(
+    abi: readonly unknown[],
+    functionName: string,
+    args: unknown[]
+  ): Hex {
+    return encodeFunctionData({ abi, functionName, args } as Parameters<typeof encodeFunctionData>[0]);
   }
 }

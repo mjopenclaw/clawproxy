@@ -1,25 +1,28 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+// Unified schema that works with both SQLite and PostgreSQL
+// The actual table definitions are driver-specific in index.ts
 
-export const requests = sqliteTable("requests", {
-  id: text("id").primaryKey(),
-  type: text("type", { enum: ["approval", "choice", "text"] }).notNull(),
-  content: text("content").notNull(),
-  options: text("options", { mode: "json" }).$type<string[] | null>(),
-  requiredResponses: integer("required_responses").notNull().default(1),
-  deadline: integer("deadline", { mode: "timestamp" }),
-  status: text("status", { enum: ["open", "closed", "expired"] }).notNull().default("open"),
-  finalAnswer: text("final_answer"),
-  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-});
+export interface Request {
+  id: string;
+  type: 'approval' | 'choice' | 'text';
+  content: string;
+  options: string[] | null;
+  requiredResponses: number;
+  deadline: Date | null;
+  status: 'open' | 'closed' | 'expired';
+  finalAnswer: string | null;
+  createdAt: Date;
+}
 
-export const responses = sqliteTable("responses", {
-  id: text("id").primaryKey(),
-  requestId: text("request_id").notNull().references(() => requests.id),
-  answer: text("answer").notNull(),
-  respondedAt: integer("responded_at", { mode: "timestamp" }).notNull(),
-});
+export interface Response {
+  id: string;
+  requestId: string;
+  answer: string;
+  respondedAt: Date;
+}
 
-export type Request = typeof requests.$inferSelect;
-export type NewRequest = typeof requests.$inferInsert;
-export type Response = typeof responses.$inferSelect;
-export type NewResponse = typeof responses.$inferInsert;
+export type NewRequest = Omit<Request, 'status' | 'finalAnswer'> & {
+  status?: Request['status'];
+  finalAnswer?: Request['finalAnswer'];
+};
+
+export type NewResponse = Response;

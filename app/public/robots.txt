@@ -1,0 +1,18 @@
+# ClawProxy Robots.txt
+# https://clawproxy.world
+
+User-agent: *
+Allow: /
+
+# Sitemap
+Sitemap: https://clawproxy.world/sitemap.xml
+
+# Crawl-delay for polite crawling
+Crawl-delay: 1
+
+# Block API routes from indexing
+Disallow: /api/
+
+# Block Next.js internal paths
+Disallow: /_next/
+Disallow: /_vercel/

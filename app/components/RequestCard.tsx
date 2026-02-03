@@ -1,77 +1,75 @@
 'use client'
 
-import { useReadContract } from 'wagmi'
-import { CLAWPROXY_ABI } from '@/lib/contracts'
-import { CLAWPROXY_ADDRESS } from '@/lib/config'
-import { formatEther } from 'viem'
+import { memo } from 'react'
+import { Request } from '@/lib/api'
 import Link from 'next/link'
 
-interface Request {
-  requester: `0x${string}`
-  prompt: string
-  bounty: bigint
-  deadline: bigint
-  resolved: boolean
-  selectedResponse: bigint
+interface RequestCardProps {
+  request: Request
 }
 
-export function RequestCard({ requestId }: { requestId: number }) {
-  const { data: request, isLoading } = useReadContract({
-    address: CLAWPROXY_ADDRESS,
-    abi: CLAWPROXY_ABI,
-    functionName: 'getRequest',
-    args: [BigInt(requestId)],
-  })
+function RequestCardComponent({ request }: RequestCardProps) {
+  const isExpired = new Date(request.deadline) < new Date()
+  const status = request.status === 'resolved' ? 'resolved' : isExpired ? 'expired' : 'open'
 
-  if (isLoading) {
-    return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 animate-pulse">
-        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-3/4 mb-2"></div>
-        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/2"></div>
-      </div>
-    )
+  const statusConfig = {
+    resolved: {
+      badge: 'badge badge-resolved',
+      label: 'Resolved',
+    },
+    expired: {
+      badge: 'badge badge-expired',
+      label: 'Expired',
+    },
+    open: {
+      badge: 'badge badge-open',
+      label: 'Open',
+    },
   }
 
-  if (!request) return null
-
-  const typedRequest = request as unknown as Request
-  const isExpired = BigInt(Date.now()) / 1000n > typedRequest.deadline
+  const currentStatus = statusConfig[status]
 
   return (
-    <Link href={`/requests/${requestId}`}>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 hover:shadow-lg transition-shadow cursor-pointer">
-        <div className="flex justify-between items-start mb-2">
-          <h3 className="font-medium text-gray-900 dark:text-white">
-            Request #{requestId}
+    <Link
+      href={`/requests/${request.id}`}
+      className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)] rounded-2xl"
+      aria-label={`View request #${request.id}: ${request.prompt.slice(0, 50)}... Bounty: ${request.bounty} WLD. Status: ${currentStatus.label}`}
+    >
+      <article className="card card-interactive group">
+        <div className="flex justify-between items-start mb-3">
+          <h3 className="font-semibold text-[var(--color-text)] group-hover:text-gradient transition-colors">
+            Request #{request.id}
           </h3>
-          <div className="flex items-center gap-2">
-            {typedRequest.resolved ? (
-              <span className="px-2 py-1 bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200 rounded text-xs">
-                Resolved
-              </span>
-            ) : isExpired ? (
-              <span className="px-2 py-1 bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200 rounded text-xs">
-                Expired
-              </span>
-            ) : (
-              <span className="px-2 py-1 bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 rounded text-xs">
-                Open
-              </span>
-            )}
-          </div>
+          <span className={currentStatus.badge} role="status">
+            {currentStatus.label}
+          </span>
         </div>
-        <p className="text-gray-600 dark:text-gray-300 text-sm mb-3 line-clamp-2">
-          {typedRequest.prompt}
+        
+        <p className="text-[var(--color-text-secondary)] text-sm mb-4 line-clamp-2 leading-relaxed">
+          {request.prompt}
         </p>
+        
         <div className="flex justify-between items-center text-sm">
-          <span className="text-indigo-600 dark:text-indigo-400 font-medium">
-            {formatEther(typedRequest.bounty)} WLD
+          <span className="font-medium text-gradient flex items-center gap-1.5">
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            {request.bounty} WLD
           </span>
-          <span className="text-gray-500 dark:text-gray-400">
-            Due: {new Date(Number(typedRequest.deadline) * 1000).toLocaleDateString()}
-          </span>
+          <time
+            className="text-[var(--color-text-tertiary)] flex items-center gap-1.5"
+            dateTime={request.deadline}
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            {new Date(request.deadline).toLocaleDateString()}
+          </time>
         </div>
-      </div>
+      </article>
     </Link>
   )
 }
+
+// Memoize to prevent unnecessary re-renders
+export const RequestCard = memo(RequestCardComponent)

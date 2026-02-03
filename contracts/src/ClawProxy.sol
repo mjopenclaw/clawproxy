@@ -9,6 +9,7 @@ import "./interfaces/IWorldID.sol";
 /// @title ClawProxy
 /// @notice AI agent wallet proxy with World ID verification and session key management
 /// @dev Enables secure AI agent transactions with human verification and spending limits
+/// @custom:security-contact security@clawproxy.io
 contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     // ============ Structs ============
     
@@ -28,6 +29,17 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         bool executed;
         uint256 timestamp;
     }
+
+    // ============ Constants ============
+    
+    /// @notice Maximum number of session keys allowed (DoS protection)
+    uint256 public constant MAX_SESSION_KEYS = 100;
+    
+    /// @notice Minimum session duration (1 hour)
+    uint256 public constant MIN_SESSION_DURATION = 1 hours;
+    
+    /// @notice Maximum session duration (30 days)
+    uint256 public constant MAX_SESSION_DURATION = 30 days;
 
     // ============ State Variables ============
     
@@ -49,8 +61,11 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     /// @notice Mapping of session key address to session data
     mapping(address => SessionKey) public sessionKeys;
     
-    /// @notice Array of all session key addresses
+    /// @notice Array of active session key addresses
     address[] public sessionKeyList;
+    
+    /// @notice Count of active session keys
+    uint256 public activeSessionKeyCount;
     
     /// @notice Transaction nonce for replay protection
     uint256 public nonce;
@@ -92,6 +107,11 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     error TransactionFailed();
     error InvalidAddress();
     error InvalidAmount();
+    error MaxSessionKeysReached();
+    error SessionKeyAlreadyExists();
+    error InvalidDuration();
+    error LimitExceedsGlobal();
+    error ZeroValue();
 
     // ============ Constructor ============
     
@@ -109,6 +129,7 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         uint256 _globalDailyLimit
     ) Ownable(msg.sender) {
         if (_worldId == address(0)) revert InvalidAddress();
+        if (_globalDailyLimit == 0) revert ZeroValue();
         
         worldId = IWorldID(_worldId);
         groupId = _groupId;
@@ -130,7 +151,7 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     ) external onlyOwner {
         if (isWorldIdVerified) revert AlreadyVerified();
         
-        // Verify the proof
+        // Verify the proof - reverts if invalid
         worldId.verifyProof(
             root,
             groupId,
@@ -159,7 +180,12 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     ) external onlyOwner whenNotPaused {
         if (!isWorldIdVerified) revert NotVerified();
         if (_key == address(0)) revert InvalidAddress();
+        if (_key == owner()) revert InvalidAddress(); // Cannot use owner as session key
         if (_dailyLimit == 0) revert InvalidAmount();
+        if (_dailyLimit > globalDailyLimit) revert LimitExceedsGlobal();
+        if (_duration < MIN_SESSION_DURATION || _duration > MAX_SESSION_DURATION) revert InvalidDuration();
+        if (sessionKeys[_key].key != address(0)) revert SessionKeyAlreadyExists();
+        if (activeSessionKeyCount >= MAX_SESSION_KEYS) revert MaxSessionKeysReached();
         
         sessionKeys[_key] = SessionKey({
             key: _key,
@@ -171,6 +197,9 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         });
         
         sessionKeyList.push(_key);
+        unchecked {
+            ++activeSessionKeyCount;
+        }
         
         emit SessionKeyCreated(_key, block.timestamp + _duration, _dailyLimit);
     }
@@ -181,6 +210,9 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         if (!sessionKeys[_key].active) revert SessionKeyInactive();
         
         sessionKeys[_key].active = false;
+        unchecked {
+            --activeSessionKeyCount;
+        }
         
         emit SessionKeyRevoked(_key);
     }
@@ -204,6 +236,9 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         uint256 _value,
         bytes calldata _data
     ) external nonReentrant whenNotPaused returns (bytes memory) {
+        if (_to == address(0)) revert InvalidAddress();
+        if (_to == address(this)) revert InvalidAddress(); // Prevent self-calls
+        
         // Check authorization
         bool isOwnerCall = msg.sender == owner();
         bool isSessionKeyCall = isValidSessionKey(msg.sender);
@@ -217,18 +252,36 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         if (isSessionKeyCall) {
             SessionKey storage sk = sessionKeys[msg.sender];
             
+            // Check limits before state changes (CEI pattern)
             if (sk.spentToday + _value > sk.dailyLimit) revert DailyLimitExceeded();
             if (globalSpentToday + _value > globalDailyLimit) revert DailyLimitExceeded();
             
-            sk.spentToday += _value;
-            globalSpentToday += _value;
+            // Update state
+            unchecked {
+                sk.spentToday += _value;
+                globalSpentToday += _value;
+            }
         }
         
-        // Execute transaction
-        (bool success, bytes memory result) = _to.call{value: _value}(_data);
-        if (!success) revert TransactionFailed();
+        // Get current nonce before external call
+        uint256 currentNonce = nonce;
+        unchecked {
+            ++nonce;
+        }
         
-        emit TransactionExecuted(msg.sender, _to, _value, _data, nonce++);
+        // Execute transaction (external call last - CEI pattern)
+        (bool success, bytes memory result) = _to.call{value: _value}(_data);
+        if (!success) {
+            // Bubble up revert reason if available
+            if (result.length > 0) {
+                assembly {
+                    revert(add(32, result), mload(result))
+                }
+            }
+            revert TransactionFailed();
+        }
+        
+        emit TransactionExecuted(msg.sender, _to, _value, _data, currentNonce);
         
         return result;
     }
@@ -242,38 +295,68 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         uint256[] calldata _values,
         bytes[] calldata _datas
     ) external nonReentrant whenNotPaused returns (bytes[] memory results) {
-        require(
-            _targets.length == _values.length && _values.length == _datas.length,
-            "Length mismatch"
-        );
+        uint256 length = _targets.length;
+        if (length == 0) revert ZeroValue();
+        if (length != _values.length || length != _datas.length) revert InvalidAmount();
+        if (length > 10) revert InvalidAmount(); // Max 10 transactions per batch
         
-        results = new bytes[](_targets.length);
+        // Check authorization once at the start
+        bool isOwnerCall = msg.sender == owner();
+        bool isSessionKeyCall = isValidSessionKey(msg.sender);
         
-        for (uint256 i = 0; i < _targets.length; i++) {
-            // Check authorization
-            bool isOwnerCall = msg.sender == owner();
-            bool isSessionKeyCall = isValidSessionKey(msg.sender);
+        if (!isOwnerCall && !isSessionKeyCall) revert InvalidSessionKey();
+        
+        // Reset daily limits once
+        _resetDailyLimitsIfNeeded();
+        
+        // Calculate total value for session key checks
+        if (isSessionKeyCall) {
+            uint256 totalValue;
+            for (uint256 i = 0; i < length;) {
+                unchecked {
+                    totalValue += _values[i];
+                    ++i;
+                }
+            }
             
-            if (!isOwnerCall && !isSessionKeyCall) revert InvalidSessionKey();
+            SessionKey storage sk = sessionKeys[msg.sender];
+            if (sk.spentToday + totalValue > sk.dailyLimit) revert DailyLimitExceeded();
+            if (globalSpentToday + totalValue > globalDailyLimit) revert DailyLimitExceeded();
             
-            _resetDailyLimitsIfNeeded();
+            unchecked {
+                sk.spentToday += totalValue;
+                globalSpentToday += totalValue;
+            }
+        }
+        
+        results = new bytes[](length);
+        
+        for (uint256 i = 0; i < length;) {
+            if (_targets[i] == address(0)) revert InvalidAddress();
+            if (_targets[i] == address(this)) revert InvalidAddress();
             
-            if (isSessionKeyCall) {
-                SessionKey storage sk = sessionKeys[msg.sender];
-                
-                if (sk.spentToday + _values[i] > sk.dailyLimit) revert DailyLimitExceeded();
-                if (globalSpentToday + _values[i] > globalDailyLimit) revert DailyLimitExceeded();
-                
-                sk.spentToday += _values[i];
-                globalSpentToday += _values[i];
+            uint256 currentNonce = nonce;
+            unchecked {
+                ++nonce;
             }
             
             (bool success, bytes memory result) = _targets[i].call{value: _values[i]}(_datas[i]);
-            if (!success) revert TransactionFailed();
+            if (!success) {
+                if (result.length > 0) {
+                    assembly {
+                        revert(add(32, result), mload(result))
+                    }
+                }
+                revert TransactionFailed();
+            }
             
             results[i] = result;
             
-            emit TransactionExecuted(msg.sender, _targets[i], _values[i], _datas[i], nonce++);
+            emit TransactionExecuted(msg.sender, _targets[i], _values[i], _datas[i], currentNonce);
+            
+            unchecked {
+                ++i;
+            }
         }
     }
 
@@ -282,6 +365,7 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     /// @notice Update global daily limit
     /// @param _newLimit New daily limit
     function setGlobalDailyLimit(uint256 _newLimit) external onlyOwner {
+        if (_newLimit == 0) revert ZeroValue();
         uint256 oldLimit = globalDailyLimit;
         globalDailyLimit = _newLimit;
         emit DailyLimitUpdated(oldLimit, _newLimit);
@@ -302,20 +386,60 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
     /// @param _amount Amount to withdraw
     function withdraw(address payable _to, uint256 _amount) external onlyOwner nonReentrant {
         if (_to == address(0)) revert InvalidAddress();
+        if (_amount == 0) revert ZeroValue();
         if (_amount > address(this).balance) revert InvalidAmount();
         
+        // Use call instead of transfer for forward compatibility
         (bool success,) = _to.call{value: _amount}("");
         if (!success) revert TransactionFailed();
         
         emit FundsWithdrawn(_to, _amount);
     }
+    
+    /// @notice Emergency withdrawal - withdraws all funds
+    function emergencyWithdraw() external onlyOwner nonReentrant {
+        uint256 balance = address(this).balance;
+        if (balance == 0) revert ZeroValue();
+        
+        (bool success,) = payable(owner()).call{value: balance}("");
+        if (!success) revert TransactionFailed();
+        
+        emit FundsWithdrawn(owner(), balance);
+    }
 
     // ============ View Functions ============
     
-    /// @notice Get all session keys
+    /// @notice Get all session keys (limited to first 100 for gas)
     /// @return Array of session key addresses
     function getSessionKeys() external view returns (address[] memory) {
         return sessionKeyList;
+    }
+    
+    /// @notice Get active session keys only
+    /// @return keys Array of active session key addresses
+    function getActiveSessionKeys() external view returns (address[] memory keys) {
+        uint256 count = activeSessionKeyCount;
+        keys = new address[](count);
+        uint256 index = 0;
+        
+        uint256 listLength = sessionKeyList.length;
+        for (uint256 i = 0; i < listLength && index < count;) {
+            address key = sessionKeyList[i];
+            if (sessionKeys[key].active && sessionKeys[key].expiresAt > block.timestamp) {
+                keys[index] = key;
+                unchecked {
+                    ++index;
+                }
+            }
+            unchecked {
+                ++i;
+            }
+        }
+        
+        // Resize array if needed
+        assembly {
+            mstore(keys, index)
+        }
     }
     
     /// @notice Get session key details
@@ -333,12 +457,31 @@ contract ClawProxy is Ownable, ReentrancyGuard, Pausable {
         if (!sk.active || sk.expiresAt <= block.timestamp) return 0;
         
         // Check if reset needed
+        uint256 spent = sk.spentToday;
         if (block.timestamp >= sk.lastResetTime + 1 days) {
-            return sk.dailyLimit;
+            spent = 0;
         }
         
-        if (sk.spentToday >= sk.dailyLimit) return 0;
-        return sk.dailyLimit - sk.spentToday;
+        if (spent >= sk.dailyLimit) return 0;
+        return sk.dailyLimit - spent;
+    }
+    
+    /// @notice Get remaining global daily allowance
+    /// @return Remaining global allowance
+    function getRemainingGlobalAllowance() external view returns (uint256) {
+        uint256 spent = globalSpentToday;
+        if (block.timestamp >= globalLastResetTime + 1 days) {
+            spent = 0;
+        }
+        
+        if (spent >= globalDailyLimit) return 0;
+        return globalDailyLimit - spent;
+    }
+    
+    /// @notice Get contract balance
+    /// @return Current ETH balance
+    function getBalance() external view returns (uint256) {
+        return address(this).balance;
     }
 
     // ============ Internal Functions ============

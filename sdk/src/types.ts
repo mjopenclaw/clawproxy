@@ -1,9 +1,12 @@
-import type { Address, Hash, PublicClient, WalletClient } from 'viem';
+import type { Address, Hash, PublicClient, WalletClient, Hex } from 'viem';
 
 // ============================================================================
-// Types
+// Config
 // ============================================================================
 
+/**
+ * ClawProxy SDK Configuration
+ */
 export interface ClawProxyConfig {
   /** Contract address */
   address: Address;
@@ -13,228 +16,142 @@ export interface ClawProxyConfig {
   walletClient?: WalletClient;
 }
 
-export interface TokenInfo {
-  name: string;
-  symbol: string;
-  decimals: number;
-  totalSupply: bigint;
+// ============================================================================
+// Session Key Types
+// ============================================================================
+
+/**
+ * Session key for AI agent transactions
+ */
+export interface SessionKey {
+  /** Session key address */
+  key: Address;
+  /** Expiration timestamp */
+  expiresAt: bigint;
+  /** Daily spending limit */
+  dailyLimit: bigint;
+  /** Amount spent today */
+  spentToday: bigint;
+  /** Last daily reset timestamp */
+  lastResetTime: bigint;
+  /** Whether key is active */
+  active: boolean;
 }
 
-export interface ProxyInfo {
-  implementation: Address;
-  admin: Address;
-  owner: Address;
+/**
+ * Parameters for creating a session key
+ */
+export interface CreateSessionKeyParams {
+  /** Address of the session key */
+  key: Address;
+  /** Duration in seconds */
+  duration: bigint;
+  /** Daily spending limit in wei */
+  dailyLimit: bigint;
 }
 
-export interface TransferParams {
+// ============================================================================
+// World ID Types
+// ============================================================================
+
+/**
+ * World ID zero-knowledge proof
+ */
+export interface WorldIdProof {
+  /** Merkle root of the identity set */
+  root: bigint;
+  /** Nullifier hash for this verification */
+  nullifierHash: bigint;
+  /** ZK proof (8 elements) */
+  proof: readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
+}
+
+// ============================================================================
+// Transaction Types
+// ============================================================================
+
+/**
+ * Single transaction parameters
+ */
+export interface ExecuteParams {
+  /** Target address */
   to: Address;
-  amount: bigint;
+  /** ETH value to send */
+  value: bigint;
+  /** Call data */
+  data: Hex;
 }
 
-export interface ApproveParams {
-  spender: Address;
-  amount: bigint;
+/**
+ * Batch transaction parameters
+ */
+export interface ExecuteBatchParams {
+  /** Target addresses */
+  targets: Address[];
+  /** ETH values to send */
+  values: bigint[];
+  /** Call data array */
+  datas: Hex[];
 }
 
-export interface TransferFromParams {
-  from: Address;
-  to: Address;
-  amount: bigint;
-}
-
+/**
+ * Transaction result
+ */
 export interface TransactionResult {
+  /** Transaction hash */
   hash: Hash;
+  /** Wait for transaction confirmation */
   wait: () => Promise<void>;
 }
 
 // ============================================================================
-// ABI Definitions
+// Proxy Info Types
 // ============================================================================
 
-export const ERC20_ABI = [
-  // Read functions
-  {
-    type: 'function',
-    name: 'name',
-    inputs: [],
-    outputs: [{ type: 'string' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'symbol',
-    inputs: [],
-    outputs: [{ type: 'string' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'decimals',
-    inputs: [],
-    outputs: [{ type: 'uint8' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'totalSupply',
-    inputs: [],
-    outputs: [{ type: 'uint256' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'balanceOf',
-    inputs: [{ name: 'account', type: 'address' }],
-    outputs: [{ type: 'uint256' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'allowance',
-    inputs: [
-      { name: 'owner', type: 'address' },
-      { name: 'spender', type: 'address' },
-    ],
-    outputs: [{ type: 'uint256' }],
-    stateMutability: 'view',
-  },
-  // Write functions
-  {
-    type: 'function',
-    name: 'transfer',
-    inputs: [
-      { name: 'to', type: 'address' },
-      { name: 'amount', type: 'uint256' },
-    ],
-    outputs: [{ type: 'bool' }],
-    stateMutability: 'nonpayable',
-  },
-  {
-    type: 'function',
-    name: 'approve',
-    inputs: [
-      { name: 'spender', type: 'address' },
-      { name: 'amount', type: 'uint256' },
-    ],
-    outputs: [{ type: 'bool' }],
-    stateMutability: 'nonpayable',
-  },
-  {
-    type: 'function',
-    name: 'transferFrom',
-    inputs: [
-      { name: 'from', type: 'address' },
-      { name: 'to', type: 'address' },
-      { name: 'amount', type: 'uint256' },
-    ],
-    outputs: [{ type: 'bool' }],
-    stateMutability: 'nonpayable',
-  },
-  // Events
-  {
-    type: 'event',
-    name: 'Transfer',
-    inputs: [
-      { name: 'from', type: 'address', indexed: true },
-      { name: 'to', type: 'address', indexed: true },
-      { name: 'value', type: 'uint256', indexed: false },
-    ],
-  },
-  {
-    type: 'event',
-    name: 'Approval',
-    inputs: [
-      { name: 'owner', type: 'address', indexed: true },
-      { name: 'spender', type: 'address', indexed: true },
-      { name: 'value', type: 'uint256', indexed: false },
-    ],
-  },
-] as const;
+/**
+ * ClawProxy state information
+ */
+export interface ProxyInfo {
+  /** Contract owner address */
+  owner: Address;
+  /** Whether World ID is verified */
+  isWorldIdVerified: boolean;
+  /** Transaction nonce */
+  nonce: bigint;
+  /** Whether contract is paused */
+  paused: boolean;
+}
 
-export const PROXY_ABI = [
-  // ERC1967 Proxy functions
-  {
-    type: 'function',
-    name: 'implementation',
-    inputs: [],
-    outputs: [{ type: 'address' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'admin',
-    inputs: [],
-    outputs: [{ type: 'address' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'upgradeTo',
-    inputs: [{ name: 'newImplementation', type: 'address' }],
-    outputs: [],
-    stateMutability: 'nonpayable',
-  },
-  {
-    type: 'function',
-    name: 'upgradeToAndCall',
-    inputs: [
-      { name: 'newImplementation', type: 'address' },
-      { name: 'data', type: 'bytes' },
-    ],
-    outputs: [],
-    stateMutability: 'payable',
-  },
-  // Events
-  {
-    type: 'event',
-    name: 'Upgraded',
-    inputs: [{ name: 'implementation', type: 'address', indexed: true }],
-  },
-  {
-    type: 'event',
-    name: 'AdminChanged',
-    inputs: [
-      { name: 'previousAdmin', type: 'address', indexed: false },
-      { name: 'newAdmin', type: 'address', indexed: false },
-    ],
-  },
-] as const;
+/**
+ * World ID configuration
+ */
+export interface WorldIdConfig {
+  /** World ID contract address */
+  worldId: Address;
+  /** Group ID (1 = Orb verified) */
+  groupId: bigint;
+  /** External nullifier */
+  externalNullifier: bigint;
+  /** Whether verified */
+  isVerified: boolean;
+  /** Stored nullifier hash (if verified) */
+  nullifierHash: bigint;
+}
 
-export const OWNABLE_ABI = [
-  {
-    type: 'function',
-    name: 'owner',
-    inputs: [],
-    outputs: [{ type: 'address' }],
-    stateMutability: 'view',
-  },
-  {
-    type: 'function',
-    name: 'transferOwnership',
-    inputs: [{ name: 'newOwner', type: 'address' }],
-    outputs: [],
-    stateMutability: 'nonpayable',
-  },
-  {
-    type: 'function',
-    name: 'renounceOwnership',
-    inputs: [],
-    outputs: [],
-    stateMutability: 'nonpayable',
-  },
-  {
-    type: 'event',
-    name: 'OwnershipTransferred',
-    inputs: [
-      { name: 'previousOwner', type: 'address', indexed: true },
-      { name: 'newOwner', type: 'address', indexed: true },
-    ],
-  },
-] as const;
+/**
+ * Global spending limits
+ */
+export interface GlobalLimits {
+  /** Daily spending limit */
+  dailyLimit: bigint;
+  /** Amount spent today */
+  spentToday: bigint;
+  /** Last reset timestamp */
+  lastResetTime: bigint;
+}
 
-// Combined ABI for ClawProxy
-export const CLAW_PROXY_ABI = [
-  ...ERC20_ABI,
-  ...PROXY_ABI,
-  ...OWNABLE_ABI,
-] as const;
+// ============================================================================
+// Re-export ABI
+// ============================================================================
+
+export { CLAWPROXY_ABI } from './abi.js';

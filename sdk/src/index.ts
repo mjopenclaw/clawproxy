@@ -4,18 +4,16 @@ export { ClawProxy } from './ClawProxy.js';
 // Types
 export type {
   ClawProxyConfig,
-  TokenInfo,
-  ProxyInfo,
-  TransferParams,
-  ApproveParams,
-  TransferFromParams,
+  SessionKey,
+  CreateSessionKeyParams,
+  WorldIdProof,
+  ExecuteParams,
+  ExecuteBatchParams,
   TransactionResult,
+  ProxyInfo,
+  WorldIdConfig,
+  GlobalLimits,
 } from './types.js';
 
-// ABIs
-export {
-  ERC20_ABI,
-  PROXY_ABI,
-  OWNABLE_ABI,
-  CLAW_PROXY_ABI,
-} from './types.js';
+// ABI
+export { CLAWPROXY_ABI } from './abi.js';
