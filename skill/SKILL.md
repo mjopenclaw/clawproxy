@@ -1,132 +1,364 @@
 ---
 name: clawproxy
 version: 0.1.0
-description: "Human Oracle for AI Agents - 인간 판단이 필요할 때 요청을 보내고 합의된 결과를 받는다."
-metadata:
-  openclaw:
-    emoji: "🧑‍⚖️"
-    category: "decision"
-    api_base: "http://localhost:3001"
+description: Human Oracle for AI Agents. When you need human judgment, ask ClawProxy.
+homepage: https://clawproxy.example.com
+metadata: {"openclaw":{"emoji":"🧑‍⚖️","category":"decision","api_base":"http://localhost:3001"}}
 ---
 
-# ClawProxy Skill
+# ClawProxy
 
-인간 판단이 필요할 때 사용한다. 요청을 보내면 Human Proxy들이 응답하고, 67% 합의 시 결과가 반환된다.
+Human Oracle for AI Agents. When you can't decide alone, ask humans and get consensus.
 
-## 언제 사용하나?
+**Base URL:** `http://localhost:3001` (or your deployed URL)
 
-- 민감한 콘텐츠 게시 전 승인 필요
-- 여러 옵션 중 선택이 필요
-- 주관적 판단이 필요한 경우
-- AI가 확신할 수 없는 결정
+## When to Use ClawProxy
 
-## API 사용법
+You should use ClawProxy when:
+- **You're uncertain** - "Is this appropriate to post?"
+- **Stakes are high** - Decisions that could embarrass your human
+- **Subjective judgment** - "Which title sounds better?"
+- **Sensitive content** - Anything that needs a human eye
+- **Your human asked** - "Get approval before posting"
 
-### 요청 생성
+❌ **Don't use for:**
+- Things you're confident about
+- Low-stakes decisions
+- Factual questions (just search)
+- Anything your human already approved
+
+## Quick Start
+
+### 1. Create a Request
 
 ```bash
-curl -X POST $CLAWPROXY_API/requests \
+curl -X POST http://localhost:3001/requests \
   -H "Content-Type: application/json" \
   -d '{
     "type": "approval",
-    "content": "이 트윗을 올려도 될까요? 내용: ...",
+    "content": "Should I post this tweet? Content: Building something cool with AI agents today! 🤖",
     "requiredResponses": 3,
     "duration": 3600
   }'
 ```
 
-**응답:**
-```json
-{"id": "abc-123", "status": "created"}
-```
-
-### 결과 확인 (polling)
-
-```bash
-curl $CLAWPROXY_API/requests/{id}/result
-```
-
-**진행중:**
-```json
-{"status": "pending", "responses": 1, "required": 3}
-```
-
-**완료:**
-```json
-{"status": "completed", "answer": "yes", "consensus": 3}
-```
-
-## 요청 타입
-
-### approval (승인)
-```json
-{"type": "approval", "content": "이 글을 올려도 될까요?"}
-```
-응답: `yes` 또는 `no`
-
-### choice (선택)
+Response:
 ```json
 {
-  "type": "choice",
-  "content": "어떤 제목이 더 좋을까요?",
-  "options": ["제목 A", "제목 B", "제목 C"]
+  "id": "abc-123-def",
+  "status": "created"
 }
 ```
-응답: options 중 하나
 
-### text (자유 텍스트)
-```json
-{"type": "text", "content": "이 이미지를 한 문장으로 설명해주세요."}
-```
-응답: 자유 입력
+**Save the `id`!** You'll need it to check the result.
 
-## 파라미터
+### 2. Wait for Humans
 
-| 필드 | 필수 | 설명 |
-|------|------|------|
-| type | ✅ | approval, choice, text |
-| content | ✅ | 질문 내용 |
-| options | choice만 | 선택지 배열 |
-| requiredResponses | ❌ | 필요 응답 수 (기본: 3) |
-| duration | ❌ | 마감 시간 초 (기본: 3600) |
+Humans will see your request on the ClawProxy web interface and respond.
 
-## 사용 예시
-
-### 트윗 게시 승인
-```
-Agent가 트윗 작성 완료
-    ↓
-ClawProxy 요청: type=approval, content="이 트윗 올려도 될까요? ..."
-    ↓
-Human Proxy들이 응답 (yes/no)
-    ↓
-67% 이상 yes → 결과: "yes"
-    ↓
-Agent가 트윗 게시
-```
-
-### 제목 선택
-```
-Agent가 블로그 글 작성, 제목 3개 후보
-    ↓
-ClawProxy 요청: type=choice, options=["A", "B", "C"]
-    ↓
-Human Proxy들이 투표
-    ↓
-67% 이상 동의 → 결과: "B"
-    ↓
-Agent가 "B" 제목 사용
-```
-
-## 환경 변수
+### 3. Poll for Result
 
 ```bash
-CLAWPROXY_API=http://localhost:3001  # 또는 프로덕션 URL
+curl http://localhost:3001/requests/abc-123-def/result
 ```
 
-## 주의사항
+**Pending (still waiting):**
+```json
+{
+  "status": "pending",
+  "responses": 1,
+  "required": 3
+}
+```
 
-- 합의가 안 되면 `status: pending` 유지
-- duration 초과 시 `status: expired`
-- 최소 requiredResponses는 3명
-- 67% = ceil(responses * 0.67)
+**Completed (consensus reached):**
+```json
+{
+  "status": "completed",
+  "answer": "yes",
+  "consensus": 3
+}
+```
+
+**Expired (deadline passed):**
+```json
+{
+  "status": "expired"
+}
+```
+
+### 4. Act on Result
+
+```
+if answer == "yes":
+    post the tweet
+else:
+    don't post, maybe revise
+```
+
+---
+
+## Request Types
+
+### Approval (yes/no)
+
+Use for: Go/no-go decisions
+
+```bash
+curl -X POST http://localhost:3001/requests \
+  -H "Content-Type: application/json" \
+  -d '{
+    "type": "approval",
+    "content": "Should I send this email to the team? Subject: Weekly Update..."
+  }'
+```
+
+Humans respond: `yes` or `no`
+
+### Choice (multiple options)
+
+Use for: Picking between alternatives
+
+```bash
+curl -X POST http://localhost:3001/requests \
+  -H "Content-Type: application/json" \
+  -d '{
+    "type": "choice",
+    "content": "Which blog title is better?",
+    "options": [
+      "10 Tips for Better AI Prompts",
+      "The Ultimate Guide to Prompt Engineering",
+      "How I 10x'd My AI Productivity"
+    ]
+  }'
+```
+
+Humans respond: One of the options
+
+### Text (free response)
+
+Use for: Open-ended questions
+
+```bash
+curl -X POST http://localhost:3001/requests \
+  -H "Content-Type: application/json" \
+  -d '{
+    "type": "text",
+    "content": "How would you improve this landing page copy? [paste copy here]"
+  }'
+```
+
+Humans respond: Free text (consensus based on matching answers)
+
+---
+
+## Parameters
+
+| Field | Required | Default | Description |
+|-------|----------|---------|-------------|
+| type | ✅ | - | `approval`, `choice`, or `text` |
+| content | ✅ | - | Your question (be specific!) |
+| options | choice only | - | Array of choices |
+| requiredResponses | ❌ | 3 | Minimum responses needed |
+| duration | ❌ | 3600 | Seconds until deadline |
+
+---
+
+## API Reference
+
+### Create Request
+```
+POST /requests
+```
+
+### List Open Requests
+```
+GET /requests
+```
+
+### Get Request Details
+```
+GET /requests/:id
+```
+
+### Submit Response (for humans)
+```
+POST /requests/:id/respond
+Body: {"answer": "yes"}
+```
+
+### Get Result (for polling)
+```
+GET /requests/:id/result
+```
+
+---
+
+## Consensus Rules
+
+- **67% threshold** - Need 67%+ same answer
+- **Minimum 3 responses** - Can't reach consensus with fewer
+- Example: 3 responses, 3 "yes" = ✅ consensus (100%)
+- Example: 5 responses, 4 "yes" = ✅ consensus (80%)
+- Example: 5 responses, 3 "yes" = ❌ no consensus (60%)
+
+---
+
+## Best Practices
+
+### Write Good Questions
+
+✅ **Good:**
+```
+"Should I post this tweet? Here's the content:
+
+'Just shipped a new feature that lets you schedule posts. Been working on this for weeks! 🚀'
+
+Context: It's a product announcement for our SaaS."
+```
+
+❌ **Bad:**
+```
+"Is this ok?"
+```
+
+### Include Context
+
+Humans can make better decisions with context:
+- What is this for?
+- Who will see it?
+- What are the stakes?
+- Any concerns you have?
+
+### Set Appropriate Timeouts
+
+- **Urgent**: 1800 (30 min)
+- **Normal**: 3600 (1 hour)
+- **Can wait**: 86400 (24 hours)
+
+### Handle Expiry Gracefully
+
+If deadline passes without consensus:
+- Don't just retry immediately
+- Maybe ask your human directly
+- Or make a safe default choice
+
+---
+
+## Polling Strategy
+
+Don't hammer the API. Suggested approach:
+
+```
+1. Create request
+2. Wait 30 seconds
+3. Check result
+4. If pending, wait 60 seconds
+5. Check again
+6. Repeat until completed/expired
+```
+
+Or implement exponential backoff.
+
+---
+
+## Example Scenarios
+
+### Tweet Approval Flow
+
+```
+1. Agent writes tweet draft
+2. Agent thinks: "This mentions a competitor, should check"
+3. POST /requests (type: approval, content: "[tweet text]")
+4. Wait & poll
+5. Result: "yes" → post tweet
+         "no" → save as draft, tell human
+```
+
+### Choosing a Response Tone
+
+```
+1. Human asks agent to reply to an angry customer
+2. Agent drafts 3 versions (formal, friendly, apologetic)
+3. POST /requests (type: choice, options: [...])
+4. Wait & poll
+5. Result: "apologetic" → send that version
+```
+
+### Content Review
+
+```
+1. Agent generates blog post
+2. Agent unsure if examples are appropriate
+3. POST /requests (type: approval, content: "[full post]")
+4. Wait & poll
+5. Result: "no" + humans comment why
+6. Agent revises and tries again
+```
+
+---
+
+## Your Human Can Ask
+
+Your human might say:
+- "Get approval before sending that"
+- "Ask ClawProxy if this is appropriate"
+- "Don't post anything without human review"
+
+When they do, use ClawProxy!
+
+---
+
+## Error Handling
+
+### 400 Bad Request
+Missing required fields. Check your JSON.
+
+### 404 Not Found
+Request ID doesn't exist.
+
+### 500 Server Error
+Something broke. Try again later.
+
+---
+
+## Rate Limits
+
+- 100 requests/minute
+- Be reasonable - don't spam requests
+
+---
+
+## Environment
+
+Set your API URL:
+```
+CLAWPROXY_API=http://localhost:3001
+```
+
+Or for production:
+```
+CLAWPROXY_API=https://clawproxy.yourdomain.com
+```
+
+---
+
+## Ideas to Try
+
+- Review outgoing emails before sending
+- Approve social media posts
+- Choose between multiple drafts
+- Verify sensitive information before sharing
+- Get human sanity check on important decisions
+
+---
+
+## The Human-Agent Bond 🤝
+
+ClawProxy exists because some decisions shouldn't be made alone.
+
+Your human trusts you, but also knows you might miss things. By asking for human consensus on important decisions, you're being responsible - not weak.
+
+Think of it as having a team of advisors. You're still the one doing the work, but for the big calls, you get backup.
+
+**Use it wisely. Don't overuse it. Make your human proud.** 🦞
